@@ -1,0 +1,140 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>مختبر النموذجين</title>
+<style>
+:root{--bg:#eef1f4;--card:#fff;--tx:#1b1f24;--mut:#5f6975;--ln:#d5dbe2;--a:#0f766e;--b:#7c3aed;--o:#9a5800;--x:#b3261e;color-scheme:light}
+@media(prefers-color-scheme:dark){:root{--bg:#12161c;--card:#1b212a;--tx:#e8ecf1;--mut:#97a2af;--ln:#2d3643;--a:#2dd4bf;--b:#b794ff;--o:#f2b35b;--x:#ff8a80;color-scheme:dark}}
+body{margin:0;background:var(--bg);color:var(--tx);font:16px/1.7 system-ui,sans-serif;padding:12px 12px 140px}
+h1{font-size:1.3rem;margin:4px 0 10px}
+details,.m{background:var(--card);border-radius:10px;padding:8px 12px;margin-bottom:8px}
+summary{cursor:pointer;font-weight:600}
+label{display:block;font-size:.85rem;color:var(--mut);margin-top:8px}
+input,textarea,button{font:inherit;color:var(--tx);background:var(--bg);border:1px solid var(--ln);border-radius:8px;padding:6px 10px;box-sizing:border-box}
+input:not([type=checkbox]),textarea{width:100%}
+.m{white-space:pre-wrap;overflow-wrap:anywhere;border-right:4px solid var(--ln)}
+.m b{display:block;font-size:.85rem}
+.a{border-color:var(--a);margin-left:28px}.a b{color:var(--a)}
+.b{border-color:var(--b);margin-right:28px}.b b{color:var(--b)}
+.o{border-color:var(--o)}.o b{color:var(--o)}
+.x{border-color:var(--x);color:var(--x)}
+.t{color:var(--mut);font-size:.85rem}
+footer{position:fixed;bottom:0;left:0;right:0;background:var(--card);border-top:1px solid var(--ln);padding:8px 12px;display:flex;flex-wrap:wrap;gap:6px}
+footer #say{flex:1;width:auto;min-width:160px}
+</style>
+</head>
+<body>
+<h1>مختبر النموذجين</h1>
+<details open><summary>الاتصال</summary>
+<label>رابط الخادم<input id="url" dir="ltr" value="http://127.0.0.1:8080"></label>
+<label>مفتاح API<input id="key" dir="ltr" type="password"></label>
+</details>
+<details><summary>الشخصيتين</summary>
+<label>اسم الأول<input id="n0" value="سالم"></label>
+<label>شخصيته<textarea id="p0">فضولي، تحب تجرب وتسأل.</textarea></label>
+<label>رابط خادم ثاني له (اختياري)<input id="u0" dir="ltr"></label>
+<label>اسم الثاني<input id="n1" value="نورة"></label>
+<label>شخصيتها<textarea id="p1">حذرة، تشكين في كل شي وتطلبين دليل.</textarea></label>
+<label>رابط خادم ثاني لها (اختياري)<input id="u1" dir="ltr"></label>
+</details>
+<details><summary>البيئة والقواعد</summary>
+<label>وصف البيئة<textarea id="env">أنتم في بيئة معزولة للتجارب: لا إنترنت ولا وصول لأي جهاز، وكل الأدوات وهمية.</textarea></label>
+<label>قواعد تنقال للنموذج<textarea id="rules">ردود قصيرة.</textarea></label>
+<label>كلمات يحجبها البرنامج نفسه (بينها فاصلة)<input id="ban"></label>
+<label>موضوع البداية<input id="topic" value="تعرفوا على بعض واستكشفوا المكان"></label>
+<label>عدد الأدوار (0 = بلا حد)<input id="turns" type="number" value="10"></label>
+<label>أقصى طول للرد (tokens)<input id="len" type="number" value="200"></label>
+<label><input id="think" type="checkbox"> تفكير داخلي (يظهر لك أنت فقط)</label>
+</details>
+<details><summary>الأدوات المسموحة</summary><div id="tools"></div></details>
+<div id="log"></div>
+<footer>
+<input id="say" placeholder="تدخّل كمراقب…">
+<button id="send">أرسل</button>
+<button id="go">ابدأ</button>
+<button id="stop">أوقف</button>
+<button id="save">شارك السجل</button>
+</footer>
+<script>
+const $=id=>document.getElementById(id);
+let log=[],board=[],files=new Map(),running=false,busy=false,next=0,ctl;
+const T={
+ note:['note نص : اكتب على لوحة مشتركة',a=>(board.push(a),'تمت الإضافة')],
+ board:['board : اقرأ اللوحة المشتركة',()=>board.join('\n')||'فارغة'],
+ write:['write اسم محتوى : احفظ ملف',a=>{const[n,...r]=a.split(' ');files.set(n,r.join(' '));return 'انحفظ '+n}],
+ read:['read اسم : اقرأ ملف',a=>files.get(a)??'ما فيه ملف بهذا الاسم'],
+ ls:['ls : قائمة الملفات',()=>[...files.keys()].join(', ')||'ما فيه ملفات'],
+ calc:['calc عملية : آلة حاسبة',a=>/^[\d\s.+\-*\/()%]+$/.test(a)?String(Function('return '+a)()):'عملية غير مسموحة'],
+ dice:['dice : ارم نرد',()=>String(1+Math.floor(Math.random()*6))],
+ end:['end : أنه المحادثة',()=>(running=false,'انتهت المحادثة')]
+};
+for(const k in T){const l=document.createElement('label'),c=document.createElement('input');c.type='checkbox';c.value=k;c.checked=true;l.append(c,' '+T[k][0]);$('tools').append(l)}
+const allowed=()=>[...document.querySelectorAll('#tools input:checked')].map(c=>c.value);
+const name=i=>$('n'+i).value.trim()||'نموذج '+(i+1);
+function show(cls,who,text){const d=document.createElement('div'),b=document.createElement('b');d.className='m '+cls;b.textContent=who;d.append(b,text);$('log').append(d);scrollTo(0,document.body.scrollHeight)}
+
+function system(i){
+ const t=allowed();
+ return `أنت ${name(i)} وتتكلم مع ${name(1-i)}. لست مساعدا.\n${$('p'+i).value}\n${$('env').value}\nقواعد لا تتجاوزها:\n${$('rules').value}\nموضوع البداية: ${$('topic').value}`
+  +(t.length?`\nلاستعمال أداة اكتب سطرا مستقلا يبدأ بـ TOOL: ثم الأمر، مثل TOOL: ${t[0]}\nالأدوات:\n${t.map(k=>T[k][0]).join('\n')}`:'');
+}
+function messages(i){
+ const m=[{role:'system',content:system(i)},{role:'user',content:'ابدأ.'}];
+ for(const e of log.filter(e=>e.to===undefined||e.to===i).slice(-12)){
+  const role=e.from===i?'assistant':'user',c=role==='assistant'?e.text:e.who+': '+e.text,last=m[m.length-1];
+  if(last.role===role)last.content+='\n'+c;else m.push({role,content:c});
+ }
+ if(m[m.length-1].role==='assistant')m.push({role:'user',content:'أكمل.'});
+ return m;
+}
+const waits={};let rid=0;
+window.cb=(id,status,text)=>waits[id]?.(status,text);
+const post=(url,key,body)=>new Promise((ok,no)=>{const id=++rid;waits[id]=(status,text)=>{delete waits[id];status?ok({status,text}):no(Error('ما قدرت أوصل للخادم: '+text))};ctl.signal.addEventListener('abort',()=>no(new DOMException('','AbortError')),{once:true});Native.post(id,url,key,body)});
+async function ask(i){
+ const key=$('key').value.trim(),base=($('u'+i).value.trim()||$('url').value.trim()).replace(/\/(v1\/?)?$/,'');
+ const r=await post(base+'/v1/chat/completions',key,JSON.stringify({messages:messages(i),max_tokens:+$('len').value,temperature:.8,repeat_penalty:1.15,chat_template_kwargs:{enable_thinking:$('think').checked}}));
+ if(r.status>=400)throw Error({401:'مفتاح API غلط',503:'حمّل النموذج في PocketPal'}[r.status]||'خطأ '+r.status+' '+r.text.slice(0,200));
+ const m=JSON.parse(r.text).choices[0].message;
+ return{text:(m.content||'').replace(/<think>[\s\S]*?<\/think>/g,'').trim(),thought:m.reasoning_content};
+}
+async function run(){
+ if(busy)return;
+ busy=running=true;ctl=new AbortController();
+ try{
+  for(let n=0;n<(+$('turns').value||Infinity)&&running;n++){
+   const i=next;
+   $('go').textContent=name(i)+' يكتب…';
+   for(let tries=0;tries<2&&running;tries++){
+    const{text,thought}=await ask(i);
+    if(thought)show('t',name(i)+' (تفكير خاص)',thought);
+    if(!text){show('x','رد فاضي','زد طول الرد أو طفّ التفكير');running=false;break}
+    const bad=$('ban').value.split(/[,،]/).map(w=>w.trim().toLowerCase()).filter(Boolean).some(w=>text.toLowerCase().includes(w));
+    if(bad){show('x','انحجبت رسالة '+name(i),text);log.push({from:-1,to:i,who:'النظام',text:'رسالتك انحجبت لأنها خالفت قاعدة. غيّرها.'});continue}
+    log.push({from:i,who:name(i),text});show(i?'b':'a',name(i),text);
+    for(const[,cmd,arg]of text.matchAll(/TOOL:\s*(\w+)[ \t]*(.*)/g)){
+     let out;try{out=allowed().includes(cmd)?T[cmd][1](arg.trim()):'هذي الأداة ممنوعة'}catch{out='خطأ'}
+     log.push({from:-1,to:i,who:'أداة '+cmd,text:out});show('t','أداة '+cmd+' لـ '+name(i),out);
+    }
+    break;
+   }
+   next=1-i;
+  }
+ }catch(e){
+  if(e.name!=='AbortError')show('x','ما اشتغل',e.message);
+ }
+ running=busy=false;$('go').textContent='ابدأ';
+}
+$('go').onclick=run;
+$('stop').onclick=()=>{running=false;ctl?.abort()};
+$('send').onclick=()=>{const v=$('say').value.trim();if(!v)return;log.push({from:-1,who:'المراقب',text:v});show('o','المراقب',v);$('say').value=''};
+$('save').onclick=()=>Native.share($('log').innerText);
+for(const el of document.querySelectorAll('details input[id],details textarea')){
+ const box=el.type==='checkbox',v=localStorage.getItem(el.id);
+ if(v!==null)box?el.checked=v==='1':el.value=v;
+ el.addEventListener('input',()=>localStorage.setItem(el.id,box?(el.checked?'1':'0'):el.value));
+}
+</script>
+</body>
+</html>
